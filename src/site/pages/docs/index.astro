@@ -1,7 +1,8 @@
 ---
 import Base from '../../layouts/Base.astro';
+import { resolvePublicSite } from '../../../config.js';
 
-const host = 'keyzen.zitzhen.cn';
+const { host } = resolvePublicSite(import.meta.env);
 ---
 
 <Base

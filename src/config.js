@@ -12,6 +12,10 @@
 // plain `git clone && npm run build` produces a working page, with no untracked
 // .env required.
 
+export const DEFAULT_SITE_HOST = 'keyzen.zitzhen.cn';
+export const DEFAULT_SITE_NAME = 'Keyzen';
+export const DEFAULT_ADMIN_EMAIL = `keyzen-admin@${DEFAULT_SITE_HOST}`;
+
 /**
  * Turnstile site key.
  *
@@ -24,3 +28,35 @@
  * will actually challenge visitors.
  */
 export const TURNSTILE_SITEKEY = '0x4AAAAAAGr_dp7FCJLatIZI';
+
+/**
+ * Resolve public site metadata from build-time or runtime environment variables,
+ * falling back to the committed defaults so a plain build works with no .env.
+ *
+ * @param {Record<string, unknown>} [env]
+ */
+export function resolvePublicSite(env = {}) {
+  const rawOrigin = typeof env.PUBLIC_SITE_ORIGIN === 'string' ? env.PUBLIC_SITE_ORIGIN.trim() : '';
+  const rawHost = typeof env.PUBLIC_SITE_HOST === 'string' ? env.PUBLIC_SITE_HOST.trim() : '';
+
+  let origin = rawOrigin ? rawOrigin.replace(/\/+$/, '') : '';
+  let host = rawHost.replace(/^https?:\/\//i, '').replace(/\/.*$/, '');
+
+  if (!host && origin) {
+    try {
+      host = new URL(origin).host;
+    } catch {
+      host = DEFAULT_SITE_HOST;
+    }
+  }
+  if (!host) host = DEFAULT_SITE_HOST;
+  if (!origin) origin = `https://${host}`;
+
+  const siteName =
+    (typeof env.PUBLIC_SITE_NAME === 'string' && env.PUBLIC_SITE_NAME.trim()) || DEFAULT_SITE_NAME;
+  const adminEmail =
+    (typeof env.PUBLIC_ADMIN_EMAIL === 'string' && env.PUBLIC_ADMIN_EMAIL.trim()) ||
+    `keyzen-admin@${host}`;
+
+  return { host, origin, siteName, adminEmail };
+}

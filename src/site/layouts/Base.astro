@@ -4,14 +4,16 @@
 // No client-side framework and no hydration: the site is documentation plus a
 // small amount of progressive enhancement, so it ships zero JavaScript by
 // default. Pages that need to call the API add a <script> of their own.
+import { resolvePublicSite } from '../../config.js';
+
 export interface Props {
   title: string;
   description: string;
 }
 
 const { title, description } = Astro.props;
-const canonical = new URL(Astro.url.pathname, Astro.site ?? 'https://keyzen.zitzhen.cn');
-const siteName = 'Keyzen';
+const { origin, siteName } = resolvePublicSite(import.meta.env);
+const canonical = new URL(Astro.url.pathname, Astro.site ?? origin);
 // Absolute URLs are required for og:image and friends; crawlers do not resolve
 // relative ones, and a relative value is silently ignored rather than reported.
 const ogImage = new URL('/og-image.jpg', canonical).href;
@@ -56,7 +58,7 @@ const ogImage = new URL('/og-image.jpg', canonical).href;
     <meta property="og:image" content={ogImage} />
     <meta property="og:image:width" content="1200" />
     <meta property="og:image:height" content="630" />
-    <meta property="og:image:alt" content="Keyzen — OpenPGP keyserver" />
+    <meta property="og:image:alt" content={`${siteName} — OpenPGP keyserver`} />
     <meta name="twitter:card" content="summary_large_image" />
   </head>
   <body>
@@ -76,7 +78,7 @@ const ogImage = new URL('/og-image.jpg', canonical).href;
     </main>
     <footer class="site-footer">
       <p>
-        An OpenPGP keyserver built on Cloudflare's edge.
+        An OpenPGP keyserver speaking HKPS and WKD over port 443.
         Source is AGPL-3.0-only.
       </p>
     </footer>

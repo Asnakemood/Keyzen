@@ -1,7 +1,8 @@
 ---
 import Base from '../../layouts/Base.astro';
+import { resolvePublicSite } from '../../../config.js';
 
-const host = 'keyzen.zitzhen.cn';
+const { adminEmail } = resolvePublicSite(import.meta.env);
 ---
 
 <Base
@@ -88,7 +89,7 @@ const host = 'keyzen.zitzhen.cn';
     Verification tokens expire after 24 hours and are single-use. Expired tokens
     are swept daily. Keys remain until the operator removes them; a key owner can
     request removal or an unlisted state by contacting
-    <a href="mailto:keyzen-admin@{host}">keyzen-admin@{host}</a>.
+    <a href={`mailto:${adminEmail}`}>{adminEmail}</a>.
   </p>
 
   <h2>No warranty</h2>

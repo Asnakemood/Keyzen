@@ -1,4 +1,7 @@
 import { defineConfig } from 'astro/config';
+import { resolvePublicSite } from './src/config.js';
+
+const { origin } = resolvePublicSite(process.env);
 
 // The site is fully static: `astro build` emits ./dist, which Wrangler serves
 // through the ASSETS binding. No adapter, no SSR, no runtime rendering.
@@ -6,7 +9,7 @@ import { defineConfig } from 'astro/config';
 // Output stays a plain directory so a normal static host (Pages, R2, nginx)
 // works too, without Cloudflare-specific coupling in the build.
 export default defineConfig({
-  site: 'https://keyzen.zitzhen.cn',
+  site: origin,
   // Keep the site sources separate from the Worker (src/*.js): the Worker is
   // deployed code, the site is build-time output.
   srcDir: './src/site',

@@ -12,6 +12,7 @@
     "build": "astro build",
     "dev:site": "astro dev",
     "dev": "wrangler dev",
+    "start:node": "node --no-warnings=ExperimentalWarning src/node/server.js",
     "deploy": "wrangler deploy",
     "test": "node --test test/*.test.js",
     "check": "node scripts/check-config.mjs && npm run test && npm run build && node scripts/check-build.mjs"

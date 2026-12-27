@@ -134,6 +134,7 @@ issuer field.
 | [Roadmap](docs/roadmap.md) | v1 → v2 → v3, and why the three stages need different defences |
 | [Architecture](docs/architecture.md) | Components, data model, read and write paths |
 | [Deployment](docs/deploy.md) | Resources, secrets, TLS, caching, post-deploy checks |
+| [Self-hosting with Docker](docs/docker.md) | Running Keyzen in Docker behind Nginx or Caddy with SQLite and local disk |
 | [Feasibility](docs/feasibility.md) | The hard constraints, the CPU budget, what fails and why |
 | [v1 scope decisions](docs/v1-scope.md) | How three constraints overturned earlier assumptions |
 

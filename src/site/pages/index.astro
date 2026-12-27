@@ -1,19 +1,20 @@
 ---
 import Base from '../layouts/Base.astro';
+import { resolvePublicSite } from '../../config.js';
 
-const host = 'keyzen.zitzhen.cn';
+const { host, siteName } = resolvePublicSite(import.meta.env);
 ---
 
 <Base
-  title="Keyzen"
-  description="An OpenPGP keyserver that runs entirely on Cloudflare's edge — no server to operate, no port outside 443."
+  title={siteName}
+  description="An OpenPGP keyserver speaking HKPS and WKD over port 443 — compatible with standard GnuPG clients."
 >
   <h1 class="hero">
     <picture>
       <source srcset="/logo/logo-on-light.png" media="(prefers-color-scheme: light)" />
       <img
         src="/logo/logo-on-dark.png"
-        alt="Keyzen — OpenPGP keyserver"
+        alt={`${siteName} — OpenPGP keyserver`}
         width="880"
         height="349"
         decoding="async"
@@ -22,8 +23,8 @@ const host = 'keyzen.zitzhen.cn';
     </picture>
   </h1>
   <p class="lede">
-    An OpenPGP keyserver that runs entirely on Cloudflare's edge. Speak
-    <code>hkps</code> to it with GnuPG, on port 443, with no server to operate.
+    An OpenPGP keyserver speaking <code>hkps</code> and WKD on standard port 443,
+    ready for GnuPG out of the box.
   </p>
 
   <h2>Use it</h2>

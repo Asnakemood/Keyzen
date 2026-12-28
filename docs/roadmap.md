@@ -168,7 +168,7 @@ done
 
 - Each key is tiny (~400 bytes), but 100,000 of them can occupy every common search term
 - The D1 free tier gives **500 MB per database** and **100,000 row writes/day**
-- In other words: **the index can be filled up in a single day**, and that volume lands exactly on the free-tier's row-write limit
+- In other words: **the index can be filled up in a single day**, and that volume lands exactly on the free tier's row-write limit
 
 ### 3.3 Suggested v3 shape (pick one of three)
 
@@ -278,7 +278,7 @@ only UIDs that genuinely disappeared from the key are deleted.
 
 ### Bug 2: the FTS index bypassed the privacy pool
 
-The FTS table used to be populated row by row from "the UIDs that were parsed", **ignoring `pool` entirely**.
+`key_fts` used to be populated row by row from "the UIDs that were parsed", **ignoring `pool` entirely**.
 Consequence: `unlisted` UIDs could still be found through full-text search, making the privacy switch useless.
 
 Fix: FTS is now rebuilt from `key_uids` with the condition `pool != 'unlisted'`.

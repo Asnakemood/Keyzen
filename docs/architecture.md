@@ -8,8 +8,8 @@ locks down writes.**
 
 A public key server is essentially "reads vastly outnumber writes, and writes are almost purely
 appends." This division of labor puts each layer where it excels: R2 owns bytes (cheap, unlimited,
-no single-object limit), D1 owns "what must be queryable", Cache owns "the same key is looked up
-ten thousand times a day".
+no single-object limit), D1 owns "what must be queryable", Cache owns "the same key is looked
+up ten thousand times a day".
 
 > **The v1 write path is admin import, not public upload.** So the read path can be optimized
 > around "keys rarely change" (`max-age` natural expiry, no precise purge), while the anti-abuse

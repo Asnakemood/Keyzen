@@ -325,8 +325,7 @@ test('gpg --search-keys parses the mr index', { skip: !hasGpg }, async () => {
       const { stdout, stderr } = await run(
         'gpg',
         [
-          '--homedir', home,
-          '--batch', '--no-tty',
+          '--homedir', home, '--batch', '--no-tty',
           '--keyserver', `hkp://127.0.0.1:${port}`,
           '--search-keys', 'keyzen',
         ],

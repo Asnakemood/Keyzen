@@ -304,8 +304,8 @@ export class Store {
     return { keys: keyRes.results || [], uids: uidRes.results || [] };
   }
 
-  /** Insert or merge one parsed key. Returns {status, fpr}. */
-  async upsert(buf, parsed, { ip = null } = {}) {
+  /** Insert or merge one parsed key. Public callers cannot replace existing keys. */
+  async upsert(buf, parsed, { ip = null, allowUpdate = false } = {}) {
     const fpr = parsed.fpr;
     const sha = await sha256Hex(buf);
     const ts = now();
@@ -319,6 +319,10 @@ export class Store {
       await this.audit(ts, ip, fpr, 'duplicate', null);
       return { status: 'duplicate', fpr };
     }
+    if (existing && !allowUpdate) {
+      await this.audit(ts, ip, fpr, 'conflict', 'public update rejected');
+      return { status: 'conflict', fpr };
+    }
 
     const r2Key = `keys/${fpr}/${sha.slice(0, 32)}.gpg`;
     await this.r2.put(r2Key, buf, {
@@ -330,21 +334,24 @@ export class Store {
       packetHashes.push(await sha256Hex(p.body));
     }
 
+    const keyConflict = allowUpdate
+      ? `DO UPDATE SET
+           r2_key = excluded.r2_key,
+           sha256 = excluded.sha256,
+           size = excluded.size,
+           packet_count = excluded.packet_count,
+           expires = excluded.expires,
+           revoked = excluded.revoked,
+           version_no = keys.version_no + 1,
+           updated_at = excluded.updated_at`
+      : 'DO NOTHING';
     const stmts = [
       this.db
         .prepare(
           `INSERT INTO keys (fpr, keyid, version, algo, bits, created, expires, revoked,
                              r2_key, sha256, size, packet_count, version_no, uploaded_at, updated_at)
            VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14,?14)
-           ON CONFLICT (fpr) DO UPDATE SET
-             r2_key = excluded.r2_key,
-             sha256 = excluded.sha256,
-             size = excluded.size,
-             packet_count = excluded.packet_count,
-             expires = excluded.expires,
-             revoked = excluded.revoked,
-             version_no = keys.version_no + 1,
-             updated_at = excluded.updated_at`
+           ON CONFLICT (fpr) ${keyConflict}`
         )
         .bind(
           fpr,
@@ -364,29 +371,34 @@ export class Store {
         ),
     ];
 
-    // Re-uploading a key is the normal way to publish a new user ID or subkey,
-    // so existing rows must keep their verification state. Deleting and
-    // re-inserting would silently reset every UID to 'pending', which would make
-    // email verification meaningless the first time a key is refreshed.
+    // Authorized re-uploads preserve verification state for existing UIDs.
+    // Deleting and re-inserting would silently reset every UID to 'pending'.
     // Only UIDs that are genuinely gone from the key are removed.
     const keep = parsed.uids.slice(0, MAX_UIDS).map((u) => u.uid);
     if (keep.length > 0) {
       const holes = keep.map((_, i) => `?${i + 2}`).join(',');
+      const shaGuard = allowUpdate
+        ? ''
+        : ` AND EXISTS (SELECT 1 FROM keys WHERE fpr = ?1 AND sha256 = ?${keep.length + 2})`;
       stmts.push(
         this.db
-          .prepare(`DELETE FROM key_uids WHERE key_fpr = ?1 AND uid NOT IN (${holes})`)
-          .bind(fpr, ...keep)
+          .prepare(`DELETE FROM key_uids WHERE key_fpr = ?1 AND uid NOT IN (${holes})${shaGuard}`)
+          .bind(fpr, ...keep, ...(!allowUpdate ? [sha] : []))
       );
     }
 
     for (const u of parsed.uids.slice(0, MAX_UIDS)) {
       const email = extractEmail(u.uid);
+      const uidInsert = allowUpdate
+        ? `VALUES (?1,?2,?3,?4,?5,?6,?7,'pending')`
+        : `SELECT ?1,?2,?3,?4,?5,?6,?7,'pending'
+             WHERE EXISTS (SELECT 1 FROM keys WHERE fpr = ?1 AND sha256 = ?8)`;
       stmts.push(
         this.db
           .prepare(
             `INSERT INTO key_uids
                (key_fpr, uid, uid_norm, email, created, expires, revoked, pool)
-             VALUES (?1,?2,?3,?4,?5,?6,?7,'pending')
+             ${uidInsert}
              ON CONFLICT (key_fpr, uid) DO UPDATE SET
                uid_norm = excluded.uid_norm,
                email    = excluded.email,
@@ -394,30 +406,59 @@ export class Store {
                expires  = excluded.expires,
                revoked  = excluded.revoked`
           )
-          .bind(fpr, u.uid, normalizeUid(u.uid), email, u.created || 0, u.expires || 0, u.revoked ? 1 : 0)
+          .bind(
+            fpr,
+            u.uid,
+            normalizeUid(u.uid),
+            email,
+            u.created || 0,
+            u.expires || 0,
+            u.revoked ? 1 : 0,
+            ...(!allowUpdate ? [sha] : [])
+          )
       );
     }
 
     // The FTS table must mirror the visibility pools, so rebuild it from
     // key_uids rather than from the parsed key. 'unlisted' rows stay out.
-    stmts.push(this.db.prepare('DELETE FROM key_fts WHERE fpr = ?1').bind(fpr));
+    const ftsDeleteGuard = allowUpdate
+      ? ''
+      : ' AND EXISTS (SELECT 1 FROM keys WHERE fpr = ?1 AND sha256 = ?2)';
+    stmts.push(
+      this.db
+        .prepare(`DELETE FROM key_fts WHERE fpr = ?1${ftsDeleteGuard}`)
+        .bind(fpr, ...(!allowUpdate ? [sha] : []))
+    );
+    const ftsInsertGuard = allowUpdate
+      ? ''
+      : ' AND EXISTS (SELECT 1 FROM keys WHERE fpr = ?1 AND sha256 = ?2)';
     stmts.push(
       this.db
         .prepare(
           `INSERT INTO key_fts (uid_norm, fpr)
            SELECT uid_norm, key_fpr FROM key_uids
-            WHERE key_fpr = ?1 AND pool = 'verified'`
+            WHERE key_fpr = ?1 AND pool = 'verified'${ftsInsertGuard}`
         )
-        .bind(fpr)
+        .bind(fpr, ...(!allowUpdate ? [sha] : []))
     );
 
     // WKD: one row per hashed local part, so `gpg --locate-keys` works.
     // Only verified addresses are published, matching the by-email rule.
-    stmts.push(this.db.prepare('DELETE FROM wkd WHERE fpr = ?1').bind(fpr));
+    const wkdDeleteGuard = allowUpdate
+      ? ''
+      : ' AND EXISTS (SELECT 1 FROM keys WHERE fpr = ?1 AND sha256 = ?2)';
+    stmts.push(
+      this.db
+        .prepare(`DELETE FROM wkd WHERE fpr = ?1${wkdDeleteGuard}`)
+        .bind(fpr, ...(!allowUpdate ? [sha] : []))
+    );
     for (const u of parsed.uids.slice(0, MAX_UIDS)) {
       const email = extractEmail(u.uid);
       if (!email) continue;
       const hash = await wkdHash(email);
+      const wkdKeyGuard = allowUpdate
+        ? ''
+        : ' AND EXISTS (SELECT 1 FROM keys WHERE fpr = ?2 AND sha256 = ?4)';
       stmts.push(
         this.db
           .prepare(
@@ -425,22 +466,34 @@ export class Store {
              SELECT ?1, ?2 WHERE EXISTS (
                SELECT 1 FROM key_uids
                 WHERE key_fpr = ?2 AND email = ?3 AND pool = 'verified'
-             )`
+             )${wkdKeyGuard}`
           )
-          .bind(hash, fpr, email)
+          .bind(hash, fpr, email, ...(!allowUpdate ? [sha] : []))
       );
     }
 
+    const packetKeyGuard = allowUpdate
+      ? ''
+      : ' WHERE EXISTS (SELECT 1 FROM keys WHERE fpr = ?1 AND sha256 = ?3)';
     stmts.push(
       this.db
         .prepare(
           `INSERT OR IGNORE INTO key_packets (key_fpr, packet_sha256)
-           SELECT ?1, value FROM json_each(?2)`
+           SELECT ?1, value FROM json_each(?2)${packetKeyGuard}`
         )
-        .bind(fpr, JSON.stringify(packetHashes))
+        .bind(fpr, JSON.stringify(packetHashes), ...(!allowUpdate ? [sha] : []))
     );
 
-    await this.db.batch(stmts);
+    const batchResult = await this.db.batch(stmts);
+    if (!allowUpdate && Number(batchResult[0]?.meta?.changes ?? 0) === 0) {
+      const current = await this.db
+        .prepare('SELECT sha256 FROM keys WHERE fpr = ?1')
+        .bind(fpr)
+        .first();
+      const status = current?.sha256 === sha ? 'duplicate' : 'conflict';
+      await this.audit(ts, ip, fpr, status, status === 'conflict' ? 'public update rejected' : null);
+      return { status, fpr };
+    }
     const status = existing ? 'updated' : 'inserted';
     await this.audit(ts, ip, fpr, status, null);
     return { status, fpr };
@@ -660,12 +713,16 @@ export async function handleAdd(request, env, storeOverride, ctx) {
 
   const results = [];
   for (const { buf, parsed } of prepared) {
-    results.push(await store.upsert(buf, parsed, { ip }));
+    results.push(await store.upsert(buf, parsed, { ip, allowUpdate: admin }));
   }
 
   const accepted = results.filter((r) => r.status === 'inserted' || r.status === 'updated').length;
   if (!admin && accepted > 0) {
-    await store.noteUpload(ip, results.find((r) => r.status !== 'duplicate')?.fpr ?? null, accepted);
+    await store.noteUpload(
+      ip,
+      results.find((r) => r.status === 'inserted' || r.status === 'updated')?.fpr ?? null,
+      accepted
+    );
   }
 
   // Ask every address on the key to confirm. This is what makes the submission
@@ -673,7 +730,8 @@ export async function handleAdd(request, env, storeOverride, ctx) {
   // fingerprint.
   if (!admin) {
     const origin = new URL(request.url).origin;
-    for (const { parsed } of prepared) {
+    for (const [i, { parsed }] of prepared.entries()) {
+      if (results[i].status === 'conflict') continue;
       for (const uid of parsed.uids) {
         const email = extractEmail(uid.uid);
         if (!email) continue;
@@ -688,8 +746,13 @@ export async function handleAdd(request, env, storeOverride, ctx) {
     acc[r.status] = (acc[r.status] || 0) + 1;
     return acc;
   }, {});
-  // Must be 200: dirmngr treats 201/202/204/304 as failure.
-  return json({ ok: true, counts, keys: results }, 200, { 'cache-control': 'no-store' });
+  const hasConflict = results.some((r) => r.status === 'conflict');
+  // Successful uploads must be 200: dirmngr treats 201/202/204/304 as failure.
+  return json(
+    { ok: !hasConflict, counts, keys: results },
+    hasConflict ? 409 : 200,
+    { 'cache-control': 'no-store' }
+  );
 }
 
 /** ASCII-armor binary key data for multi-key get responses. */

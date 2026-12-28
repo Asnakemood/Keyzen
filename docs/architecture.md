@@ -93,7 +93,7 @@ Core idea: **`keys` stores "the current version pointer + the searchable fields"
 | `key_uids` | One row per uid: `key_fpr`, `uid` (raw text), `uid_norm` (lowercased and whitespace-stripped, used for exact matching), `email` (the extracted address), `pool` (`open`/`verified`/`unlisted`) |
 | `key_packet_hashes` | Deduplication and incremental merge: unique `key_fpr` + `packet_sha256` |
 | `key_fts` | FTS5 virtual table, a full-text index over `key_uids.uid_norm` |
-| `uploads` | Audit: time, ip hash, and the resulting `inserted/updated/duplicate/invalid` |
+| `uploads` | Audit: time, IP hash, and the resulting `inserted/updated/duplicate/conflict/invalid` |
 | `rate` | (optional) sliding-window counters, a backstop for the free tier |
 
 A non-unique index is built on `keyid`: several keys may share the trailing 64 bits (rare but it

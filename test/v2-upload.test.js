@@ -7,10 +7,12 @@
 
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import { createHash } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 
 import { fakeEnv, ADMIN } from './fakes.js';
+import { dearmor } from '../src/openpgp.js';
 import worker from '../src/worker.js';
 
 const fixture = (n) => readFileSync(fileURLToPath(new URL(`./fixtures/${n}`, import.meta.url))).toString();
@@ -57,12 +59,16 @@ function envWithTurnstile(extra = {}) {
  * handler handed to ctx.waitUntil, so a test can await background work instead
  * of racing it.
  */
-function submit(env, { token = 'good-token', ip = '203.0.113.5', keytext = RSA, admin = false } = {}) {
+function submit(
+  env,
+  { token = 'good-token', ip = '203.0.113.5', keytext = RSA, admin = false, authorization } = {}
+) {
   const body = new URLSearchParams();
   body.set('keytext', keytext);
   if (token) body.set('cf-turnstile-response', token);
   const headers = { 'content-type': 'application/x-www-form-urlencoded', 'cf-connecting-ip': ip };
   if (admin) Object.assign(headers, ADMIN);
+  if (authorization) headers.authorization = authorization;
   const pending = [];
   const res = worker.fetch(
     new Request('https://keys.test/vks/v1/upload', { method: 'POST', headers, body: body.toString() }),
@@ -110,6 +116,54 @@ test('a valid token stores the key as pending, never verified', async () => {
   );
 });
 
+test('public callers cannot replace a key with the same fingerprint', async () => {
+  const { env, db } = envWithTurnstile();
+  const changed = withExtraUid(ED, 'Attacker <attacker@example.org>');
+
+  await withTurnstile(siteverify(true), async () => {
+    const seeded = await settle(submit(env, { keytext: ED, ip: '203.0.113.21' }));
+    assert.equal(seeded.status, 200);
+
+    const anonymous = await settle(submit(env, { keytext: changed, ip: '203.0.113.22' }));
+    assert.equal(anonymous.status, 409);
+    assert.deepEqual((await anonymous.json()).counts, { conflict: 1 });
+
+    const otherIdentity = await settle(
+      submit(env, {
+        keytext: changed,
+        ip: '203.0.113.23',
+        authorization: 'Bearer another-user-token',
+      })
+    );
+    assert.equal(otherIdentity.status, 409);
+    assert.deepEqual((await otherIdentity.json()).counts, { conflict: 1 });
+  });
+
+  assert.equal(db.keys.size, 1);
+  assert.equal(db.uids.length, 1, 'a rejected update must not change stored user IDs');
+  const stored = await worker.fetch(
+    new Request(`https://keys.test/vks/v1/by-fingerprint/${fixture('ed25519.fpr').trim()}`),
+    env
+  );
+  assert.equal(stored.status, 200);
+  assert.deepEqual(
+    Buffer.from(await stored.arrayBuffer()),
+    Buffer.from(dearmor(ED)),
+    'the original key bytes must remain stored'
+  );
+});
+
+test('the operator can update an existing key', async () => {
+  const { env, db } = envWithTurnstile();
+  await submit(env, { keytext: ED, admin: true });
+  const changed = withExtraUid(ED, 'Added <added@example.org>');
+
+  const res = await submit(env, { keytext: changed, admin: true });
+  assert.equal(res.status, 200);
+  assert.deepEqual((await res.json()).counts, { updated: 1 });
+  assert.equal(db.uids.length, 2);
+});
+
 test('a public submission sends one verification message per address', async () => {
   const { env, db } = envWithTurnstile();
   await withTurnstile(siteverify(true), async () => {
@@ -132,17 +186,19 @@ test('a public submission sends one verification message per address', async () 
 
 test('the quota caps public submissions at five per hour', async () => {
   const { env, db } = envWithTurnstile();
+  const ip = '198.51.100.9';
+  const ipKey = createHash('sha256').update(`keyzen:${ip}`).digest('hex').slice(0, 32);
+  const at = Math.floor(Date.now() / 1000);
+  for (let i = 0; i < 4; i++) {
+    db.uploadQuota.push({ ip_key: ipKey, at, fpr: `seed-${i}`, accepted: 1 });
+  }
+
   await withTurnstile(siteverify(true), async () => {
-    const statuses = [];
-    for (let i = 0; i < 6; i++) {
-      // Distinct keys: re-uploading the same bytes is a no-op and must not
-      // count against the allowance, so the quota test needs new material each
-      // time. addUid() appends a fresh user ID packet to keep the hash unique.
-      const res = await submit(env, { ip: '198.51.100.9', keytext: withExtraUid(ED, `q${i}@example.org`) });
-      statuses.push(res.status);
-    }
-    assert.deepEqual(statuses.slice(0, 5), [200, 200, 200, 200, 200]);
-    assert.equal(statuses[5], 429, 'the sixth must be refused');
+    const fifth = await submit(env, { ip, keytext: ED });
+    assert.equal(fifth.status, 200);
+
+    const sixth = await submit(env, { ip, keytext: RSA });
+    assert.equal(sixth.status, 429, 'the sixth must be refused');
   });
   assert.equal(db.uploadQuota.length, 5);
 });

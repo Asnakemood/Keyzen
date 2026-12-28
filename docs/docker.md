@@ -50,11 +50,15 @@ Edit `.env.docker` and set at least:
 | `ADMIN_EMAIL` | Optional | Contact address on `/policy/` and default WKD policy (default `keyzen-admin@${SITE_HOST}`). |
 | `WKD_POLICY` | Optional | Custom `/.well-known/openpgpkey/policy` body (`\n` expands to newlines). |
 | `TRUST_PROXY` | Default `true` | Trust `CF-Connecting-IP`, `X-Real-IP`, `X-Forwarded-For`, and `X-Forwarded-Proto`/`X-Forwarded-Host` from your reverse proxy. |
-| `ADMIN_TOKEN` | Recommended | Bearer token for admin uploads and `/vks/v1/stats`. Generate with `openssl rand -base64 36`. |
+| `ADMIN_TOKEN` | Recommended | Bearer token for updating existing keys, admin uploads, and `/vks/v1/stats`. Generate with `openssl rand -base64 36`. |
 | `TURNSTILE_SITEKEY` | For public uploads | Cloudflare Turnstile site key for your domain (injected into `/submit/` at runtime, no rebuild required). |
 | `TURNSTILE_SECRET` | For public uploads | Matching Turnstile secret key. If unset, public uploads return `503` while admin uploads continue to work. |
 | `SMTP_HOST` / `SMTP_PORT` / `SMTP_USER` / `SMTP_PASS` / `MAIL_FROM` | For email verification | Outbound SMTP relay credentials (`SMTP_PORT` must be `465` or `587`). |
 | `KEYZEN_PORT` | Optional | Loopback host port mapped to container port `8080` in `docker-compose.yml` (default `8080`). |
+
+Public uploads may create a new fingerprint or repeat identical key bytes. A changed
+upload for an existing fingerprint returns `409 Conflict`; updating an existing key
+requires the admin bearer token.
 
 Build and start the container:
 

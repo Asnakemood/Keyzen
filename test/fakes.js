@@ -40,16 +40,17 @@ export class FakeD1 {
         return { results: db.execAll(text, this._args) };
       },
       async run() {
-        db.execRun(text, this._args);
-        return { success: true };
+        const changes = db.execRun(text, this._args);
+        return { success: true, meta: { changes: changes ?? 0 } };
       },
     };
   }
 
   async batch(stmts) {
     // Not transactional like real D1, but order-preserving.
-    for (const s of stmts) await s.run();
-    return stmts.map(() => ({ success: true }));
+    const results = [];
+    for (const s of stmts) results.push(await s.run());
+    return results;
   }
 
   execFirst(text, a) {
@@ -163,12 +164,13 @@ export class FakeD1 {
     if (text.startsWith('INSERT INTO keys')) {
       const [fpr, keyid, version, algo, bits, created, expires, revoked, r2_key, sha256, size, packet_count, version_no, ts] = a;
       const prev = this.keys.get(fpr);
+      if (prev && text.includes('ON CONFLICT (fpr) DO NOTHING')) return 0;
       this.keys.set(fpr, {
         fpr, keyid, version, algo, bits, created, expires, revoked, r2_key, sha256, size,
         packet_count, version_no: prev ? prev.version_no + 1 : version_no,
         uploaded_at: prev ? prev.uploaded_at : ts, updated_at: ts,
       });
-      return;
+      return 1;
     }
     if (text.startsWith('INSERT INTO key_uids')) {
       const [key_fpr, uid, uid_norm, email, created, expires, revoked] = a;
@@ -182,7 +184,7 @@ export class FakeD1 {
       return;
     }
     if (text.startsWith('DELETE FROM key_uids WHERE key_fpr = ?1 AND uid NOT IN')) {
-      const keep = new Set(a.slice(1));
+      const keep = new Set(a.slice(1, text.includes('AND EXISTS') ? -1 : undefined));
       this.uids = this.uids.filter((u) => u.key_fpr !== a[0] || keep.has(u.uid));
       return;
     }
